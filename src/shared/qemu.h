@@ -1,5 +1,5 @@
-#ifndef WORKSPACES_PARADOX_OS_SRC_LOADER_QEMU_H
-#define WORKSPACES_PARADOX_OS_SRC_LOADER_QEMU_H
+#ifndef WORKSPACES_PARADOX_OS_SRC_SHARED_QEMU_H
+#define WORKSPACES_PARADOX_OS_SRC_SHARED_QEMU_H
 
 inline static void qemuQuit(unsigned char status) {
     // Writes the exit status to port 0xF4
@@ -8,4 +8,4 @@ inline static void qemuQuit(unsigned char status) {
     __asm__ __volatile__("outb %0, %1" : : "a"(status), "Nd"(0xf4));
 }
 
-#endif // WORKSPACES_PARADOX_OS_SRC_LOADER_QEMU_H
+#endif // WORKSPACES_PARADOX_OS_SRC_SHARED_QEMU_H
