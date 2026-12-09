@@ -97,6 +97,7 @@ class Heap {
             (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)map.memoryMap + (largestRegionIdx * map.descriptorSize));
         base = largestDesc->PhysicalStart;
         size = largestRegionSize * 4096;
+
         *(Entry *)base = Entry(size - sizeof(Entry));
     }
 
@@ -124,8 +125,7 @@ class Heap {
         serial::puts("\n");
 
         // We don't need to check for `Entry` overhead here because we can drop the last block if it's too small to use
-        while (entry->getSize() < allocSize || entry->isUsed()) {
-            // entry = (Entry *)((uint8_t *)entry + entry->getSize() + sizeof(Entry));
+        while (entry->getSize() < allocSize || entry->isUsed()) { // TODO: Best-fit would be better than first-fit
             entry = entry->next();
             if ((uint64_t)entry >= base + size) {
                 serial::puts("Allocation failed: no suitable block found\n");
@@ -133,7 +133,9 @@ class Heap {
             }
         }
 
-        serial::puts("Allocating from block of size: ");
+        serial::puts("Allocating ");
+        serial::writeUint(allocSize);
+        serial::puts(" from block of size: ");
         serial::writeUint(entry->getSize());
         serial::puts("\n");
 
@@ -141,18 +143,16 @@ class Heap {
         *entry = Entry(allocSize, true);
         void *result = (void *)((uint8_t *)entry + sizeof(Entry));
 
-        // entry = (Entry *)((uint8_t *)result + allocSize);
-        entry = entry->next();
+        entry = entry->next(); // FIXME: What if this entry is used?
+        // TODO: Would this still work if remainingSize is 0?
         if (entry <= (Entry *)(base + size - sizeof(Entry)) && remainingSize >= sizeof(Entry)) {
-            *entry = Entry(remainingSize - sizeof(Entry));
+            *entry = Entry(remainingSize /* - sizeof(Entry)*/);
             serial::puts("Remaining space: ");
             serial::writeUint(entry->getSize());
             serial::puts("\n");
         } else {
             serial::puts("No remaining space\n");
         }
-
-        // FIXME: Must do post-join after this to avoid accumulating small free blocks
 
         serial::puts("After allocation, heap state:\n");
         dump();
@@ -183,8 +183,6 @@ class Heap {
 
         Entry *prevEntry = (Entry *)base;
         while ((uint8_t *)prevEntry + prevEntry->getSize() + sizeof(Entry) < (uint8_t *)entry) {
-            // while ((uint8_t *)prevEntry + prevEntry->getSize() + sizeof(Entry) <= (uint8_t *)entry) {
-            // prevEntry = (Entry *)((uint8_t *)prevEntry + prevEntry->getSize() + sizeof(Entry));
             prevEntry = prevEntry->next();
         }
         if (prevEntry != entry && !prevEntry->isUsed()) {
@@ -208,7 +206,6 @@ class Heap {
             serial::puts(prevEntry->isUsed() ? "Previous block is used\n" : "Previous block is free\n");
         }
 
-        // Entry *nextEntry = (Entry *)((uint8_t *)entry + entry->getSize() + sizeof(Entry));
         Entry *nextEntry = entry->next();
         if (nextEntry <= (Entry *)(base + size - sizeof(Entry)) && !nextEntry->isUsed()) {
             *entry = Entry(entry->getSize() + nextEntry->getSize() + sizeof(Entry));
