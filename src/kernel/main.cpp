@@ -143,10 +143,13 @@ class Heap {
         *entry = Entry(allocSize, true);
         void *result = (void *)((uint8_t *)entry + sizeof(Entry));
 
-        entry = entry->next(); // FIXME: What if this entry is used?
-        // TODO: Would this still work if remainingSize is 0?
-        if (entry <= (Entry *)(base + size - sizeof(Entry)) && remainingSize >= sizeof(Entry)) {
-            *entry = Entry(remainingSize /* - sizeof(Entry)*/);
+        entry = entry->next();
+        // If remainingSize == 0 then `entry` now points at a used block or the beyond the heap
+        // If 0<remainingSize<sizeof(Entry) then this space is lost can never be reclaimed
+        // That could be fixed by rounding up allocSize
+        // if (entry <= (Entry *)(base + size - sizeof(Entry)) && remainingSize >= sizeof(Entry)) {
+        if (remainingSize >= sizeof(Entry)) {
+            *entry = Entry(remainingSize);
             serial::puts("Remaining space: ");
             serial::writeUint(entry->getSize());
             serial::puts("\n");
@@ -260,11 +263,11 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE imageHandle, EFI_SYSTEM_TABLE *
     serial::puts("Allocated 1MB at address: 0x");
     serial::writeHex((uint64_t)a);
     serial::puts("\n");
-    void *b = heap.alloc(2048 * 1024); // Allocate 1MB to test the heap
+    void *b = heap.alloc(2048 * 1024); // Allocate 2MB to test the heap
     serial::puts("Allocated 2MB at address: 0x");
     serial::writeHex((uint64_t)b);
     serial::puts("\n");
-    void *c = heap.alloc(4096 * 1024); // Allocate 1MB to test the heap
+    void *c = heap.alloc(4096 * 1024); // Allocate 4MB to test the heap
     serial::puts("Allocated 4MB at address: 0x");
     serial::writeHex((uint64_t)c);
     serial::puts("\n");
