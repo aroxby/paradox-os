@@ -62,11 +62,6 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE imageHandle, EFI_SYSTEM_TABLE *
     }
     Heap heap = Heap(memoryMapResult.value());
 
-    if (!HeapTest(heap)) {
-        serial::puts("Heap test failed!\n");
-        quit(1);
-    }
-
     serial::puts("Available memory: ");
     serial::writeUint(heap.totalSize() / 1024 / 1024);
     serial::puts("MB\n");

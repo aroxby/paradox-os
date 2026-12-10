@@ -43,24 +43,19 @@ void Heap::dump() const {
 void *Heap::alloc(size_t allocSize) {
     Entry *entry = (Entry *)base;
 
+#ifdef DEBUG_HEAP
     serial::puts("Before allocation, heap state:\n");
     dump();
     serial::puts("\n");
+#endif
 
     // We don't need to check for `Entry` overhead here because we can drop the last block if it's too small to use
     while (entry->getSize() < allocSize || entry->isUsed()) { // TODO: Best-fit would be better than first-fit
         entry = entry->next();
         if ((uint64_t)entry >= base + size) {
-            serial::puts("Allocation failed: no suitable block found\n");
             return nullptr;
         }
     }
-
-    serial::puts("Allocating ");
-    serial::writeUint(allocSize);
-    serial::puts(" from block of size: ");
-    serial::writeUint(entry->getSize());
-    serial::puts("\n");
 
     auto remainingSize = entry->getSize() - allocSize - sizeof(Entry);
     *entry = Entry(allocSize, true);
@@ -73,16 +68,13 @@ void *Heap::alloc(size_t allocSize) {
     // if (entry <= (Entry *)(base + size - sizeof(Entry)) && remainingSize >= sizeof(Entry)) {
     if (remainingSize >= sizeof(Entry)) {
         *entry = Entry(remainingSize);
-        serial::puts("Remaining space: ");
-        serial::writeUint(entry->getSize());
-        serial::puts("\n");
-    } else {
-        serial::puts("No remaining space\n");
     }
 
+#ifdef DEBUG_HEAP
     serial::puts("After allocation, heap state:\n");
     dump();
     serial::puts("\n");
+#endif
 
     return result;
 }
@@ -90,22 +82,19 @@ void *Heap::alloc(size_t allocSize) {
 void Heap::free(void *ptr) {
     Entry *entry = (Entry *)((uint8_t *)ptr - sizeof(Entry));
 
-    serial::puts("Will free block at address: 0x");
-    serial::writeHex((uint64_t)entry + sizeof(Entry));
-    serial::puts("\n");
-    serial::puts("Block size: ");
-    serial::writeUint(entry->getSize());
-    serial::puts("\n");
-
+#ifdef DEBUG_HEAP
     serial::puts("Before freeing, heap state:\n");
     dump();
     serial::puts("\n");
+#endif
 
     *entry = Entry(entry->getSize());
 
+#ifdef DEBUG_HEAP
     serial::puts("After freeing, heap state:\n");
     dump();
     serial::puts("\n");
+#endif
 
     Entry *prevEntry = (Entry *)base;
     while ((uint8_t *)prevEntry + prevEntry->getSize() + sizeof(Entry) < (uint8_t *)entry) {
@@ -114,40 +103,21 @@ void Heap::free(void *ptr) {
     if (prevEntry != entry && !prevEntry->isUsed()) {
         *prevEntry = Entry(prevEntry->getSize() + entry->getSize() + sizeof(Entry));
         entry = prevEntry;
-        serial::puts("Joined with previous block at address: 0x");
-        serial::writeHex((uint64_t)prevEntry + sizeof(Entry));
-        serial::puts("\n");
-        serial::puts("New block size: ");
-        serial::writeUint(entry->getSize());
-        serial::puts("\n");
+#ifdef DEBUG_HEAP
         serial::puts("After pre-join, heap state:\n");
         dump();
         serial::puts("\n");
-
-    } else {
-        serial::puts("Didn't join with previous block at address: 0x");
-        serial::writeHex((uint64_t)prevEntry + sizeof(Entry));
-        serial::puts("\n");
-        serial::puts(prevEntry == entry ? "Same block\n" : "Different block\n");
-        serial::puts(prevEntry->isUsed() ? "Previous block is used\n" : "Previous block is free\n");
+#endif
     }
 
     Entry *nextEntry = entry->next();
     if (nextEntry <= (Entry *)(base + size - sizeof(Entry)) && !nextEntry->isUsed()) {
         *entry = Entry(entry->getSize() + nextEntry->getSize() + sizeof(Entry));
-        serial::puts("Joined with next block at address: 0x");
-        serial::writeHex((uint64_t)nextEntry + sizeof(Entry));
-        serial::puts("\n");
-        serial::puts("New block size: ");
-        serial::writeUint(entry->getSize());
-        serial::puts("\n");
+#ifdef DEBUG_HEAP
         serial::puts("After post-join, heap state:\n");
         dump();
         serial::puts("\n");
-    } else {
-        serial::puts("Didn't join with next block at address: 0x");
-        serial::writeHex((uint64_t)nextEntry + sizeof(Entry));
-        serial::puts("\n");
+#endif
     }
 }
 
