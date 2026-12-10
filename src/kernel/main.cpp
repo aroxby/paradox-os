@@ -48,6 +48,36 @@ static Result<EFIMemoryMap> exitBootServices(EFI_HANDLE imageHandle) {
     }
 }
 
+class Thread {
+  public:
+    using Entry = void (*)();
+
+    Entry entry;
+    void *rbp, *rsp;
+
+    Thread(Entry entry, void *rbp) : entry(entry), rbp(rbp), rsp(rbp) {}
+};
+
+void exampleThreadEntry() {
+    serial::puts("Example thread running!\n");
+    serial::puts("I don't know how to switch threads yet!\n");
+    quit(0);
+}
+
+[[gnu::no_callee_saved_registers, gnu::optimize("no-omit-frame-pointer")]]
+void switch_context(uintptr_t *old_rsp, uintptr_t new_rsp) {
+    asm volatile("movq %%rsp, %[old_rsp]\n\t"
+                 "movq %[new_rsp], %%rsp\n\t"
+                 : [old_rsp] "=m"(*old_rsp)
+                 : [new_rsp] "r"(new_rsp)
+                 : "memory");
+}
+
+void switch_to_thread(Thread &thread) {
+    uintptr_t old_rsp; // FIXME: This is useless stored here
+    switch_context(&old_rsp, reinterpret_cast<uintptr_t>(thread.rsp));
+}
+
 extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE imageHandle, EFI_SYSTEM_TABLE *systemTable) {
     InitializeLib(imageHandle, systemTable);
 
@@ -70,6 +100,15 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE imageHandle, EFI_SYSTEM_TABLE *
         serial::puts("No usable memory found!\n");
         quit(1);
     }
+
+    void *stack = heap.alloc(4096); // Allocate a 4KB stack for the example thread
+    Thread exampleThread(exampleThreadEntry, stack);
+
+    void **stackSetup = reinterpret_cast<void **>(reinterpret_cast<uintptr_t>(exampleThread.rsp) + 4096);
+    *--stackSetup = reinterpret_cast<void *>(exampleThread.entry);
+    exampleThread.rsp = stackSetup;
+
+    switch_to_thread(exampleThread);
 
     quit(0);
     return EFI_SUCCESS;
