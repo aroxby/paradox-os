@@ -1,0 +1,207 @@
+#include "io.h"
+#include "memory.h"
+
+Heap::Heap(const EFIMemoryMap &map) : base(0), size(0) {
+    // Hack: Just use the largest region of conventional memory
+    UINTN largestRegionIdx = 0;
+    UINTN largestRegionSize = 0;
+    for (UINTN i = 0; i < map.descriptorCount; i++) {
+        EFI_MEMORY_DESCRIPTOR *desc = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)map.memoryMap + (i * map.descriptorSize));
+
+        if (desc->Type == EfiConventionalMemory && desc->NumberOfPages > largestRegionSize) {
+            largestRegionSize = desc->NumberOfPages;
+            largestRegionIdx = i;
+        }
+    }
+
+    if (largestRegionSize < sizeof(Entry)) {
+        return;
+    }
+
+    EFI_MEMORY_DESCRIPTOR *largestDesc =
+        (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)map.memoryMap + (largestRegionIdx * map.descriptorSize));
+    base = largestDesc->PhysicalStart;
+    size = largestRegionSize * 4096;
+
+    *(Entry *)base = Entry(size - sizeof(Entry));
+}
+
+void Heap::dump() const {
+    Entry *entry = (Entry *)base;
+    while ((uint64_t)entry < base + size) {
+        serial::puts("Block at address: 0x");
+        serial::writeHex((uint64_t)entry + sizeof(Entry));
+        serial::puts(", size: ");
+        serial::writeUint(entry->getSize());
+        serial::puts(", used: ");
+        serial::puts(entry->isUsed() ? "true" : "false");
+        serial::puts("\n");
+        entry = entry->next();
+    }
+}
+
+void *Heap::alloc(size_t allocSize) {
+    Entry *entry = (Entry *)base;
+
+    serial::puts("Before allocation, heap state:\n");
+    dump();
+    serial::puts("\n");
+
+    // We don't need to check for `Entry` overhead here because we can drop the last block if it's too small to use
+    while (entry->getSize() < allocSize || entry->isUsed()) { // TODO: Best-fit would be better than first-fit
+        entry = entry->next();
+        if ((uint64_t)entry >= base + size) {
+            serial::puts("Allocation failed: no suitable block found\n");
+            return nullptr;
+        }
+    }
+
+    serial::puts("Allocating ");
+    serial::writeUint(allocSize);
+    serial::puts(" from block of size: ");
+    serial::writeUint(entry->getSize());
+    serial::puts("\n");
+
+    auto remainingSize = entry->getSize() - allocSize - sizeof(Entry);
+    *entry = Entry(allocSize, true);
+    void *result = (void *)((uint8_t *)entry + sizeof(Entry));
+
+    entry = entry->next();
+    // If remainingSize == 0 then `entry` now points at a used block or the beyond the heap
+    // If 0<remainingSize<sizeof(Entry) then this space is lost can never be reclaimed
+    // That could be fixed by rounding up allocSize
+    // if (entry <= (Entry *)(base + size - sizeof(Entry)) && remainingSize >= sizeof(Entry)) {
+    if (remainingSize >= sizeof(Entry)) {
+        *entry = Entry(remainingSize);
+        serial::puts("Remaining space: ");
+        serial::writeUint(entry->getSize());
+        serial::puts("\n");
+    } else {
+        serial::puts("No remaining space\n");
+    }
+
+    serial::puts("After allocation, heap state:\n");
+    dump();
+    serial::puts("\n");
+
+    return result;
+}
+
+void Heap::free(void *ptr) {
+    Entry *entry = (Entry *)((uint8_t *)ptr - sizeof(Entry));
+
+    serial::puts("Will free block at address: 0x");
+    serial::writeHex((uint64_t)entry + sizeof(Entry));
+    serial::puts("\n");
+    serial::puts("Block size: ");
+    serial::writeUint(entry->getSize());
+    serial::puts("\n");
+
+    serial::puts("Before freeing, heap state:\n");
+    dump();
+    serial::puts("\n");
+
+    *entry = Entry(entry->getSize());
+
+    serial::puts("After freeing, heap state:\n");
+    dump();
+    serial::puts("\n");
+
+    Entry *prevEntry = (Entry *)base;
+    while ((uint8_t *)prevEntry + prevEntry->getSize() + sizeof(Entry) < (uint8_t *)entry) {
+        prevEntry = prevEntry->next();
+    }
+    if (prevEntry != entry && !prevEntry->isUsed()) {
+        *prevEntry = Entry(prevEntry->getSize() + entry->getSize() + sizeof(Entry));
+        entry = prevEntry;
+        serial::puts("Joined with previous block at address: 0x");
+        serial::writeHex((uint64_t)prevEntry + sizeof(Entry));
+        serial::puts("\n");
+        serial::puts("New block size: ");
+        serial::writeUint(entry->getSize());
+        serial::puts("\n");
+        serial::puts("After pre-join, heap state:\n");
+        dump();
+        serial::puts("\n");
+
+    } else {
+        serial::puts("Didn't join with previous block at address: 0x");
+        serial::writeHex((uint64_t)prevEntry + sizeof(Entry));
+        serial::puts("\n");
+        serial::puts(prevEntry == entry ? "Same block\n" : "Different block\n");
+        serial::puts(prevEntry->isUsed() ? "Previous block is used\n" : "Previous block is free\n");
+    }
+
+    Entry *nextEntry = entry->next();
+    if (nextEntry <= (Entry *)(base + size - sizeof(Entry)) && !nextEntry->isUsed()) {
+        *entry = Entry(entry->getSize() + nextEntry->getSize() + sizeof(Entry));
+        serial::puts("Joined with next block at address: 0x");
+        serial::writeHex((uint64_t)nextEntry + sizeof(Entry));
+        serial::puts("\n");
+        serial::puts("New block size: ");
+        serial::writeUint(entry->getSize());
+        serial::puts("\n");
+        serial::puts("After post-join, heap state:\n");
+        dump();
+        serial::puts("\n");
+    } else {
+        serial::puts("Didn't join with next block at address: 0x");
+        serial::writeHex((uint64_t)nextEntry + sizeof(Entry));
+        serial::puts("\n");
+    }
+}
+
+bool HeapTest(Heap &heap) {
+    serial::puts("Testing heap allocation...\n");
+
+    void *x = heap.alloc(heap.totalSize() - 1 * sizeof(Heap::Entry)); // Allocate the entire heap
+    serial::puts("Allocated entire heap at address: 0x");
+    serial::writeHex((uint64_t)x);
+    serial::puts("\n");
+    if (x == nullptr) {
+        serial::puts("Second Heap allocation failed!\n");
+        return false;
+    }
+    heap.free(x); // Free the entire heap
+
+    void *a = heap.alloc(1024 * 1024); // Allocate 1MB to test the heap
+    serial::puts("Allocated 1MB at address: 0x");
+    serial::writeHex((uint64_t)a);
+    serial::puts("\n");
+    void *b = heap.alloc(2048 * 1024); // Allocate 2MB to test the heap
+    serial::puts("Allocated 2MB at address: 0x");
+    serial::writeHex((uint64_t)b);
+    serial::puts("\n");
+    void *c = heap.alloc(4096 * 1024); // Allocate 4MB to test the heap
+    serial::puts("Allocated 4MB at address: 0x");
+    serial::writeHex((uint64_t)c);
+    serial::puts("\n");
+    heap.free(b); // Free the first allocation
+    serial::puts("Freed 2MB at address: 0x");
+    serial::writeHex((uint64_t)b);
+    serial::puts("\n");
+    heap.free(a); // Free the second allocation
+    serial::puts("Freed 1MB at address: 0x");
+    serial::writeHex((uint64_t)a);
+    serial::puts("\n");
+    heap.free(c); // Free the third allocation
+    serial::puts("Freed 4MB at address: 0x");
+    serial::writeHex((uint64_t)c);
+    serial::puts("\n");
+
+    if (a == nullptr || b == nullptr || c == nullptr) {
+        serial::puts("Heap allocation failed!\n");
+        return false;
+    }
+
+    void *y = heap.alloc(heap.totalSize() - 1 * sizeof(Heap::Entry)); // Allocate the entire heap
+    serial::puts("Allocated entire heap at address: 0x");
+    serial::writeHex((uint64_t)y);
+    serial::puts("\n");
+    if (y == nullptr) {
+        serial::puts("Second Heap allocation failed!\n");
+        return false;
+    }
+    heap.free(y); // Free the entire heap
+    return true;
+}
