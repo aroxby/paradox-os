@@ -53,15 +53,22 @@ class Thread {
     using Entry = void (*)();
 
     Entry entry;
-    void *rbp, *rsp;
+    void *rsp;
 
-    Thread(Entry entry, void *rbp) : entry(entry), rbp(rbp), rsp(rbp) {}
+    Thread(Entry entry, void *rsp) : entry(entry), rsp(rsp) {}
 };
+
+static uintptr_t kernel_rsp;
+
+[[gnu::no_callee_saved_registers, gnu::optimize("no-omit-frame-pointer")]]
+void switch_context(uintptr_t *old_rsp, uintptr_t new_rsp);
 
 void exampleThreadEntry() {
     serial::puts("Example thread running!\n");
-    serial::puts("I don't know how to switch threads yet!\n");
-    quit(0);
+    uintptr_t dummy_rsp; // No reference to our own thread so no place to save rsp
+    switch_context(&dummy_rsp, kernel_rsp);
+    serial::puts("Failed to thread!\n");
+    quit(1);
 }
 
 [[gnu::no_callee_saved_registers, gnu::optimize("no-omit-frame-pointer")]]
@@ -73,10 +80,7 @@ void switch_context(uintptr_t *old_rsp, uintptr_t new_rsp) {
                  : "memory");
 }
 
-void switch_to_thread(Thread &thread) {
-    uintptr_t old_rsp; // FIXME: This is useless stored here
-    switch_context(&old_rsp, reinterpret_cast<uintptr_t>(thread.rsp));
-}
+void switch_to_thread(Thread &thread) { switch_context(&kernel_rsp, reinterpret_cast<uintptr_t>(thread.rsp)); }
 
 extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE imageHandle, EFI_SYSTEM_TABLE *systemTable) {
     InitializeLib(imageHandle, systemTable);
@@ -101,14 +105,17 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE imageHandle, EFI_SYSTEM_TABLE *
         quit(1);
     }
 
-    void *stack = heap.alloc(4096); // Allocate a 4KB stack for the example thread
-    Thread exampleThread(exampleThreadEntry, stack);
+    void **stack = (void **)heap.alloc(4096); // Allocate a 4KB stack for the example thread
+    Thread exampleThread(exampleThreadEntry, stack + 4096 / sizeof(void **));
 
-    void **stackSetup = reinterpret_cast<void **>(reinterpret_cast<uintptr_t>(exampleThread.rsp) + 4096);
+    void **stackSetup = reinterpret_cast<void **>(exampleThread.rsp);
     *--stackSetup = reinterpret_cast<void *>(exampleThread.entry);
+    // *--stackSetup = reinterpret_cast<void *>(0); // New RBP
     exampleThread.rsp = stackSetup;
 
     switch_to_thread(exampleThread);
+
+    serial::puts("Switched back to kernel context!\n");
 
     quit(0);
     return EFI_SUCCESS;
