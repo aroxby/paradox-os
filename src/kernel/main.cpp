@@ -81,7 +81,7 @@ class Thread {
 static Thread kernelThread(nullptr);
 
 [[gnu::naked, gnu::no_callee_saved_registers]]
-void switchContext(uintptr_t *old_rsp, uintptr_t new_rsp) {
+void switchContext(void **old_rsp, void *new_rsp) {
     asm volatile("pushq %%rbp\n\t"
                  "movq %%rsp, (%%rdi)\n\t"
                  "movq %%rsi, %%rsp\n\t"
@@ -90,9 +90,7 @@ void switchContext(uintptr_t *old_rsp, uintptr_t new_rsp) {
                      : "memory");
 }
 
-void switchThread(Thread &src, Thread &dst) {
-    switchContext(reinterpret_cast<uintptr_t *>(&src.rsp), reinterpret_cast<uintptr_t>(dst.rsp));
-}
+void switchThread(Thread &src, Thread &dst) { switchContext(&src.rsp, dst.rsp); }
 
 static void exampleThreadEntry(Thread *self) {
     serial::puts("Example thread running!\n");
