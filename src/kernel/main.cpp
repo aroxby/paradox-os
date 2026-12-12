@@ -60,7 +60,7 @@ class Thread {
 
 static uintptr_t kernel_rsp;
 
-[[gnu::no_callee_saved_registers, gnu::optimize("no-omit-frame-pointer")]]
+[[gnu::naked, gnu::no_callee_saved_registers]]
 void switch_context(uintptr_t *old_rsp, uintptr_t new_rsp);
 
 void exampleThreadEntry() {
@@ -71,13 +71,14 @@ void exampleThreadEntry() {
     quit(1);
 }
 
-[[gnu::no_callee_saved_registers, gnu::optimize("no-omit-frame-pointer")]]
+[[gnu::naked, gnu::no_callee_saved_registers]]
 void switch_context(uintptr_t *old_rsp, uintptr_t new_rsp) {
-    asm volatile("movq %%rsp, %[old_rsp]\n\t"
-                 "movq %[new_rsp], %%rsp\n\t"
-                 : [old_rsp] "=m"(*old_rsp)
-                 : [new_rsp] "r"(new_rsp)
-                 : "memory");
+    asm volatile("pushq %%rbp\n\t"
+                 "movq %%rsp, (%%rdi)\n\t"
+                 "movq %%rsi, %%rsp\n\t"
+                 "popq %%rbp\n\t"
+                 "ret\n\t" ::
+                     : "memory");
 }
 
 void switch_to_thread(Thread &thread) { switch_context(&kernel_rsp, reinterpret_cast<uintptr_t>(thread.rsp)); }
@@ -110,7 +111,7 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE imageHandle, EFI_SYSTEM_TABLE *
 
     void **stackSetup = reinterpret_cast<void **>(exampleThread.rsp);
     *--stackSetup = reinterpret_cast<void *>(exampleThread.entry);
-    // *--stackSetup = reinterpret_cast<void *>(0); // New RBP
+    *--stackSetup = reinterpret_cast<void *>(0); // New RBP
     exampleThread.rsp = stackSetup;
 
     switch_to_thread(exampleThread);
