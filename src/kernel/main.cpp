@@ -89,15 +89,16 @@ void switchContext(uintptr_t *old_rsp, uintptr_t new_rsp) {
                      : "memory");
 }
 
-void switchThread(Thread &thread) {
-    switchContext(reinterpret_cast<uintptr_t *>(&kernelThread.rsp), reinterpret_cast<uintptr_t>(thread.rsp));
+void switchThread(Thread &src, Thread &dst) {
+    switchContext(reinterpret_cast<uintptr_t *>(&src.rsp), reinterpret_cast<uintptr_t>(dst.rsp));
 }
 
 static void exampleThreadEntry(Thread *self) {
     serial::puts("Example thread running!\n");
-    uintptr_t dummy_rsp; // No reference to our own thread so no place to save rsp
-    switchContext(&dummy_rsp, reinterpret_cast<uintptr_t>(kernelThread.rsp));
-    serial::puts("Failed to thread!\n");
+    switchThread(*self, kernelThread);
+    serial::puts("And back to the example thread!\n");
+    switchThread(*self, kernelThread);
+    serial::puts("Thread should not reach here!\n");
     quit(1);
 }
 
@@ -128,9 +129,10 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE imageHandle, EFI_SYSTEM_TABLE *
     Thread exampleThread(stack + 4096 / sizeof(void **));
     exampleThread.createStack(exampleThreadEntry);
 
-    switchThread(exampleThread);
-
-    serial::puts("Switched back to kernel context!\n");
+    switchThread(kernelThread, exampleThread);
+    serial::puts("Switched back to kernel thread!\n");
+    switchThread(kernelThread, exampleThread);
+    serial::puts("And back to the kernel once again!\n");
 
     quit(0);
     return EFI_SUCCESS;
