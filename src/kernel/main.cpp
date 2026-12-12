@@ -48,15 +48,6 @@ static Result<EFIMemoryMap> exitBootServices(EFI_HANDLE imageHandle) {
     }
 }
 
-// Trampoline pops the argument into RDI, then jumps to the real entry function
-[[gnu::naked]]
-void threadTrampoline() {
-    asm volatile("popq %%rdi\n\t" // Pop 0xDEADBEEFCABEBABE into RDI (1st SysV arg)
-                 "ret\n\t"        // Pop 'entry' into RIP and jump to it
-                 ::
-                     : "memory");
-}
-
 class Thread {
   public:
     using Entry = void (*)(Thread *self);
@@ -71,9 +62,19 @@ class Thread {
         *--stackSetup = reinterpret_cast<void *>(0);
         *--stackSetup = reinterpret_cast<void *>(entry);
         *--stackSetup = reinterpret_cast<void *>(this); // First argument
-        *--stackSetup = reinterpret_cast<void *>(threadTrampoline);
+        *--stackSetup = reinterpret_cast<void *>(trampoline);
         *--stackSetup = reinterpret_cast<void *>(0); // New RBP
         rsp = stackSetup;
+    }
+
+  private:
+    // Trampoline pops the argument into RDI, then jumps to the real entry function
+    [[gnu::naked]]
+    static void trampoline() {
+        asm volatile("popq %%rdi\n\t" // Pop 0xDEADBEEFCABEBABE into RDI (1st SysV arg)
+                     "ret\n\t"        // Pop 'entry' into RIP and jump to it
+                     ::
+                         : "memory");
     }
 };
 
