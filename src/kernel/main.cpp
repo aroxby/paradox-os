@@ -52,27 +52,21 @@ class Thread {
   public:
     using Entry = void (*)();
 
-    Entry entry;
     void *rsp;
+    explicit Thread(void *rsp) : rsp(rsp) {}
 
-    Thread(Entry entry, void *rsp) : entry(entry), rsp(rsp) {}
+    void createStack(Entry entry) {
+        void **stackSetup = reinterpret_cast<void **>(rsp);
+        *--stackSetup = reinterpret_cast<void *>(entry);
+        *--stackSetup = reinterpret_cast<void *>(0); // New RBP
+        rsp = stackSetup;
+    }
 };
 
-static uintptr_t kernel_rsp;
+static Thread kernelThread(nullptr);
 
 [[gnu::naked, gnu::no_callee_saved_registers]]
-void switch_context(uintptr_t *old_rsp, uintptr_t new_rsp);
-
-void exampleThreadEntry() {
-    serial::puts("Example thread running!\n");
-    uintptr_t dummy_rsp; // No reference to our own thread so no place to save rsp
-    switch_context(&dummy_rsp, kernel_rsp);
-    serial::puts("Failed to thread!\n");
-    quit(1);
-}
-
-[[gnu::naked, gnu::no_callee_saved_registers]]
-void switch_context(uintptr_t *old_rsp, uintptr_t new_rsp) {
+void switchContext(uintptr_t *old_rsp, uintptr_t new_rsp) {
     asm volatile("pushq %%rbp\n\t"
                  "movq %%rsp, (%%rdi)\n\t"
                  "movq %%rsi, %%rsp\n\t"
@@ -81,7 +75,17 @@ void switch_context(uintptr_t *old_rsp, uintptr_t new_rsp) {
                      : "memory");
 }
 
-void switch_to_thread(Thread &thread) { switch_context(&kernel_rsp, reinterpret_cast<uintptr_t>(thread.rsp)); }
+void switchThread(Thread &thread) {
+    switchContext(reinterpret_cast<uintptr_t *>(&kernelThread.rsp), reinterpret_cast<uintptr_t>(thread.rsp));
+}
+
+static void exampleThreadEntry() {
+    serial::puts("Example thread running!\n");
+    uintptr_t dummy_rsp; // No reference to our own thread so no place to save rsp
+    switchContext(&dummy_rsp, reinterpret_cast<uintptr_t>(kernelThread.rsp));
+    serial::puts("Failed to thread!\n");
+    quit(1);
+}
 
 extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE imageHandle, EFI_SYSTEM_TABLE *systemTable) {
     InitializeLib(imageHandle, systemTable);
@@ -107,14 +111,10 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE imageHandle, EFI_SYSTEM_TABLE *
     }
 
     void **stack = (void **)heap.alloc(4096); // Allocate a 4KB stack for the example thread
-    Thread exampleThread(exampleThreadEntry, stack + 4096 / sizeof(void **));
+    Thread exampleThread(stack + 4096 / sizeof(void **));
+    exampleThread.createStack(exampleThreadEntry);
 
-    void **stackSetup = reinterpret_cast<void **>(exampleThread.rsp);
-    *--stackSetup = reinterpret_cast<void *>(exampleThread.entry);
-    *--stackSetup = reinterpret_cast<void *>(0); // New RBP
-    exampleThread.rsp = stackSetup;
-
-    switch_to_thread(exampleThread);
+    switchThread(exampleThread);
 
     serial::puts("Switched back to kernel context!\n");
 
