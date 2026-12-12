@@ -48,16 +48,30 @@ static Result<EFIMemoryMap> exitBootServices(EFI_HANDLE imageHandle) {
     }
 }
 
+// Trampoline pops the argument into RDI, then jumps to the real entry function
+[[gnu::naked]]
+void threadTrampoline() {
+    asm volatile("popq %%rdi\n\t" // Pop 0xDEADBEEFCABEBABE into RDI (1st SysV arg)
+                 "ret\n\t"        // Pop 'entry' into RIP and jump to it
+                 ::
+                     : "memory");
+}
+
 class Thread {
   public:
-    using Entry = void (*)();
+    using Entry = void (*)(Thread *self);
 
     void *rsp;
     explicit Thread(void *rsp) : rsp(rsp) {}
 
     void createStack(Entry entry) {
-        void **stackSetup = reinterpret_cast<void **>(rsp);
+        // Mask off the lower 4 bits to ensure the stack is 16-byte aligned
+        void **stackSetup = reinterpret_cast<void **>(reinterpret_cast<uintptr_t>(rsp) & ~uintptr_t(0xF));
+        // Padding to fix alignment inside entry (this can be replaced with a thread exit when one comes along)
+        *--stackSetup = reinterpret_cast<void *>(0);
         *--stackSetup = reinterpret_cast<void *>(entry);
+        *--stackSetup = reinterpret_cast<void *>(this); // First argument
+        *--stackSetup = reinterpret_cast<void *>(threadTrampoline);
         *--stackSetup = reinterpret_cast<void *>(0); // New RBP
         rsp = stackSetup;
     }
@@ -79,7 +93,7 @@ void switchThread(Thread &thread) {
     switchContext(reinterpret_cast<uintptr_t *>(&kernelThread.rsp), reinterpret_cast<uintptr_t>(thread.rsp));
 }
 
-static void exampleThreadEntry() {
+static void exampleThreadEntry(Thread *self) {
     serial::puts("Example thread running!\n");
     uintptr_t dummy_rsp; // No reference to our own thread so no place to save rsp
     switchContext(&dummy_rsp, reinterpret_cast<uintptr_t>(kernelThread.rsp));
